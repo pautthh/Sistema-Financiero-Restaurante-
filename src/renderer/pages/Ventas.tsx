@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, leerNumero, mensajeError, pesos } from '../api'
+import { srcImagen } from '../imagenes'
 import { FORMAS_PAGO, type Canal, type Config, type ProductoConReceta, type ResumenTurno, type Venta } from '../../shared/tipos'
 
 export default function Ventas() {
@@ -99,6 +100,7 @@ export default function Ventas() {
         <div className="pos-grid">
           {productos.map((p) => (
             <button key={p.id} onClick={() => sumar(p.id, 1)}>
+              {srcImagen(p.imagen) ? <img src={srcImagen(p.imagen)!} alt="" className="foto-pos" /> : <div className="foto-pos vacia" aria-hidden="true" />}
               <strong>{p.nombre}</strong>
               <span className="chico">{pesos(precio(p))}</span>
               {carrito.get(p.id) ? <span className="aviso">En la venta: {carrito.get(p.id)}</span> : null}

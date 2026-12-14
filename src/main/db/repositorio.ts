@@ -1,7 +1,8 @@
 import type { DB } from './schema'
 import { costearProducto, precioRappi, type Insumo } from '../domain/costeo'
 import type {
-  Canal, Compra, Config, Gasto, ProductoConReceta, ResumenPeriodo, ResumenTurno, Turno, Venta
+  Canal, Compra, Config, FilaGrupoReporte, FilaProductoReporte, Gasto, InsumoInventario, Movimiento, ProductoConReceta,
+  Reporte, ResumenPeriodo, ResumenTurno, TipoMovimiento, Turno, Venta
 } from '../../shared/tipos'
 
 /** Fecha y hora local en formato 'YYYY-MM-DD HH:MM:SS'. */
@@ -27,6 +28,7 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
     const m = new Map(filas.map((f) => [f.clave, f.valor]))
     return {
       nombreRestaurante: m.get('nombre_restaurante') ?? '',
+      logo: m.get('logo') ?? '',
       recargoPct: Number(m.get('rappi_recargo_pct') ?? 0),
       comisionPct: Number(m.get('rappi_comision_pct') ?? 0)
     }
@@ -36,6 +38,10 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
     const up = db.prepare('INSERT INTO config (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor')
     db.transaction(() => {
       if (c.nombreRestaurante !== undefined) up.run('nombre_restaurante', c.nombreRestaurante.trim())
+      if (c.logo !== undefined) {
+        if (c.logo && !/^data:image\/(png|jpeg|webp|svg\+xml);base64,/.test(c.logo)) throw new Error('El logo debe ser una imagen')
+        up.run('logo', c.logo)
+      }
       if (c.recargoPct !== undefined) up.run('rappi_recargo_pct', String(Number(c.recargoPct)))
       if (c.comisionPct !== undefined) up.run('rappi_comision_pct', String(Number(c.comisionPct)))
     })()
@@ -43,31 +49,76 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
   }
 
   // ---------- Insumos ----------
-  function listarInsumos(): Insumo[] {
-    return db
+  function listarInsumos(): InsumoInventario[] {
+    const filas = db
       .prepare(
-        `SELECT id, nombre, unidad, presentacion, precio_compra AS precioCompra,
-                cantidad_por_compra AS cantidadPorCompra
-         FROM insumos WHERE activo = 1 ORDER BY nombre`
+        `SELECT i.id, i.nombre, i.unidad, i.presentacion, i.precio_compra AS precioCompra,
+                i.cantidad_por_compra AS cantidadPorCompra, i.stock_minimo AS stockMinimo,
+                COALESCE((SELECT SUM(m.cantidad) FROM movimientos m WHERE m.insumo_id = i.id), 0) AS existencia
+         FROM insumos i WHERE i.activo = 1 ORDER BY i.nombre`
       )
-      .all() as Insumo[]
+      .all() as Omit<InsumoInventario, 'bajo'>[]
+    return filas.map((f) => ({ ...f, bajo: f.stockMinimo != null && f.existencia <= f.stockMinimo }))
   }
 
-  function guardarInsumo(i: Omit<Insumo, 'id'> & { id?: number }): Insumo {
+  function movimiento(insumoId: number, tipo: TipoMovimiento, cantidad: number, extra: { nota?: string | null; compraId?: number; ventaId?: number } = {}) {
+    if (!cantidad) return
+    db.prepare(
+      'INSERT INTO movimientos (fecha, insumo_id, tipo, cantidad, nota, compra_id, venta_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(ahora(reloj()), insumoId, tipo, cantidad, extra.nota?.trim() || null, extra.compraId ?? null, extra.ventaId ?? null)
+  }
+
+  function insumo(id: number): InsumoInventario {
+    const i = listarInsumos().find((x) => x.id === id)
+    if (!i) throw new Error('Insumo no encontrado')
+    return i
+  }
+
+  /** Conteo físico: deja la existencia en lo que se contó. */
+  function contar(insumoId: number, existenciaContada: number, nota?: string): InsumoInventario {
+    const contado = Number(existenciaContada)
+    if (!Number.isFinite(contado) || contado < 0) throw new Error('La cantidad contada no es válida')
+    db.transaction(() => movimiento(insumoId, 'conteo', contado - insumo(insumoId).existencia, { nota }))()
+    return insumo(insumoId)
+  }
+
+  /** Lo que se tira, se daña o se pierde. */
+  function merma(insumoId: number, cantidad: number, nota?: string): InsumoInventario {
+    const c = Number(cantidad)
+    if (!(c > 0)) throw new Error('La cantidad debe ser mayor que cero')
+    movimiento(insumoId, 'merma', -c, { nota })
+    return insumo(insumoId)
+  }
+
+  function listarMovimientos(insumoId?: number, limite = 100): Movimiento[] {
+    return db
+      .prepare(
+        `SELECT m.id, m.fecha, m.insumo_id AS insumoId, i.nombre AS insumo, m.tipo, m.cantidad, m.nota
+         FROM movimientos m JOIN insumos i ON i.id = m.insumo_id
+         WHERE (? IS NULL OR m.insumo_id = ?) ORDER BY m.fecha DESC, m.id DESC LIMIT ?`
+      )
+      .all(insumoId ?? null, insumoId ?? null, limite) as Movimiento[]
+  }
+
+  function guardarInsumo(i: Omit<Insumo, 'id'> & { id?: number; stockMinimo?: number | null }): InsumoInventario {
     const nombre = i.nombre.trim()
     if (!nombre) throw new Error('El insumo necesita un nombre')
     const precio = i.precioCompra == null ? null : entero(i.precioCompra, 'Precio')
     const cantidad = i.cantidadPorCompra == null || Number(i.cantidadPorCompra) <= 0 ? null : Number(i.cantidadPorCompra)
+    // Sin stockMinimo en la petición se conserva el que había.
+    const anterior = i.id ? (db.prepare('SELECT stock_minimo AS m FROM insumos WHERE id = ?').get(i.id) as { m: number | null } | undefined)?.m ?? null : null
+    const minimo =
+      i.stockMinimo === undefined ? anterior : i.stockMinimo == null || Number(i.stockMinimo) < 0 ? null : Number(i.stockMinimo)
     let id = i.id
     if (id) {
       db.prepare(
-        'UPDATE insumos SET nombre=?, unidad=?, presentacion=?, precio_compra=?, cantidad_por_compra=? WHERE id=?'
-      ).run(nombre, i.unidad, i.presentacion.trim(), precio, cantidad, id)
+        'UPDATE insumos SET nombre=?, unidad=?, presentacion=?, precio_compra=?, cantidad_por_compra=?, stock_minimo=? WHERE id=?'
+      ).run(nombre, i.unidad, i.presentacion.trim(), precio, cantidad, minimo, id)
     } else {
       id = Number(
         db.prepare(
-          'INSERT INTO insumos (nombre, unidad, presentacion, precio_compra, cantidad_por_compra) VALUES (?, ?, ?, ?, ?)'
-        ).run(nombre, i.unidad, i.presentacion.trim(), precio, cantidad).lastInsertRowid
+          'INSERT INTO insumos (nombre, unidad, presentacion, precio_compra, cantidad_por_compra, stock_minimo) VALUES (?, ?, ?, ?, ?, ?)'
+        ).run(nombre, i.unidad, i.presentacion.trim(), precio, cantidad, minimo).lastInsertRowid
       )
     }
     return listarInsumos().find((x) => x.id === id)!
@@ -97,7 +148,11 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
         )
         .run(ahora(reloj()), c.insumoId, cantidad, precio, Math.round(precio * cantidad), c.proveedor?.trim() || null)
       db.prepare('UPDATE insumos SET precio_compra = ? WHERE id = ?').run(precio, c.insumoId)
-      return Number(r.lastInsertRowid)
+      const compraId = Number(r.lastInsertRowid)
+      // Suma al inventario si se sabe cuánto trae cada presentación (gramos por kilo, palos por paquete).
+      const porCompra = insumo(c.insumoId).cantidadPorCompra
+      if (porCompra) movimiento(c.insumoId, 'compra', cantidad * porCompra, { compraId })
+      return compraId
     })()
     return listarCompras(1000).find((x) => x.id === id)!
   }
@@ -105,7 +160,7 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
   // ---------- Productos ----------
   function listarProductos(): ProductoConReceta[] {
     const productos = db
-      .prepare('SELECT id, nombre, precio_local AS precioLocal FROM productos WHERE activo = 1 ORDER BY nombre')
+      .prepare('SELECT id, nombre, precio_local AS precioLocal, imagen FROM productos WHERE activo = 1 ORDER BY nombre')
       .all() as Omit<ProductoConReceta, 'receta'>[]
     const lineas = db
       .prepare('SELECT producto_id AS productoId, insumo_id AS insumoId, cantidad FROM recetas')
@@ -116,14 +171,17 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
     }))
   }
 
-  function guardarProducto(p: Omit<ProductoConReceta, 'id'> & { id?: number }): ProductoConReceta {
+  function guardarProducto(p: Omit<ProductoConReceta, 'id' | 'imagen'> & { id?: number; imagen?: string | null }): ProductoConReceta {
     const nombre = p.nombre.trim()
     if (!nombre) throw new Error('El producto necesita un nombre')
+    if (p.imagen && !/^(data:image\/(png|jpeg|webp);base64,|predeterminada:[a-z]+$)/.test(p.imagen)) throw new Error('La foto no es válida')
     const precio = p.precioLocal == null ? null : entero(p.precioLocal, 'Precio')
     const id = db.transaction(() => {
       let id = p.id
       if (id) db.prepare('UPDATE productos SET nombre = ?, precio_local = ? WHERE id = ?').run(nombre, precio, id)
       else id = Number(db.prepare('INSERT INTO productos (nombre, precio_local) VALUES (?, ?)').run(nombre, precio).lastInsertRowid)
+      // Sin imagen en la petición se conserva la que había.
+      if (p.imagen !== undefined) db.prepare('UPDATE productos SET imagen = ? WHERE id = ?').run(p.imagen || null, id)
       db.prepare('DELETE FROM recetas WHERE producto_id = ?').run(id)
       const ins = db.prepare('INSERT INTO recetas (producto_id, insumo_id, cantidad) VALUES (?, ?, ?)')
       for (const l of p.receta) if (Number(l.cantidad) > 0) ins.run(id, l.insumoId, Number(l.cantidad))
@@ -250,6 +308,11 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
         'INSERT INTO venta_items (venta_id, producto_id, cantidad, precio_unitario, costo_unitario) VALUES (?, ?, ?, ?, ?)'
       )
       for (const f of filas) ins.run(vid, f.productoId, f.cantidad, f.precio, f.costo)
+      // Descuenta del inventario lo que lleva cada producto según su receta.
+      const recetas = new Map(listarProductos().map((p) => [p.id, p.receta]))
+      for (const f of filas) {
+        for (const l of recetas.get(f.productoId) ?? []) movimiento(l.insumoId, 'venta', -l.cantidad * f.cantidad, { ventaId: vid })
+      }
       return vid
     })()
     return aVenta(db.prepare(`${SQL_VENTAS} WHERE v.id = ?`).get(id) as Record<string, unknown>)
@@ -263,7 +326,15 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
   }
 
   function anularVenta(id: number) {
-    db.prepare('UPDATE ventas SET anulada = 1 WHERE id = ?').run(id)
+    db.transaction(() => {
+      const r = db.prepare('UPDATE ventas SET anulada = 1 WHERE id = ? AND anulada = 0').run(id)
+      if (r.changes === 0) return
+      // Devuelve al inventario lo que la venta había descontado.
+      const movs = db
+        .prepare(`SELECT insumo_id AS insumoId, SUM(cantidad) AS cantidad FROM movimientos WHERE venta_id = ? AND tipo = 'venta' GROUP BY insumo_id`)
+        .all(id) as { insumoId: number; cantidad: number }[]
+      for (const m of movs) movimiento(m.insumoId, 'anulacion', -m.cantidad, { ventaId: id })
+    })()
   }
 
   // ---------- Gastos ----------
@@ -310,9 +381,57 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
     return { desde, hasta, ...v, gastos, ganancia }
   }
 
+  // ---------- Reportes ----------
+  function reporte(desde: string, hasta: string): Reporte {
+    const filtro = `v.anulada = 0 AND substr(v.fecha, 1, 10) BETWEEN @desde AND @hasta`
+    const p = { desde, hasta }
+    // La comisión de Rappi se reparte entre los productos según lo que pesa cada uno en la venta.
+    const productos = db
+      .prepare(
+        `SELECT vi.producto_id AS productoId, pr.nombre,
+                SUM(vi.cantidad) AS unidades,
+                SUM(vi.cantidad * vi.precio_unitario) AS ventas,
+                ROUND(SUM(CASE WHEN v.total > 0 THEN v.comision * vi.cantidad * vi.precio_unitario * 1.0 / v.total ELSE 0 END)) AS comisiones,
+                SUM(vi.cantidad * vi.costo_unitario) AS costo
+         FROM venta_items vi JOIN ventas v ON v.id = vi.venta_id JOIN productos pr ON pr.id = vi.producto_id
+         WHERE ${filtro} GROUP BY vi.producto_id`
+      )
+      .all(p) as Omit<FilaProductoReporte, 'ganancia'>[]
+    const conGanancia = <T extends { ventas: number; comisiones: number; costo: number }>(f: T) => ({
+      ...f,
+      ganancia: f.ventas - f.comisiones - f.costo
+    })
+    const agrupar = (expr: string, orden: string): FilaGrupoReporte[] =>
+      (db
+        .prepare(
+          `SELECT ${expr} AS grupo, COUNT(*) AS numeroVentas, SUM(v.total) AS ventas, SUM(v.comision) AS comisiones, SUM(v.costo) AS costo
+           FROM ventas v WHERE ${filtro} GROUP BY grupo ORDER BY ${orden}`
+        )
+        .all(p) as Omit<FilaGrupoReporte, 'ganancia'>[]).map(conGanancia)
+
+    return {
+      desde,
+      hasta,
+      resumen: resumenPeriodo(desde, hasta),
+      productos: productos.map(conGanancia).sort((a, b) => b.ganancia - a.ganancia),
+      canales: agrupar(`CASE v.canal WHEN 'rappi' THEN 'Rappi' ELSE 'Local' END`, 'ventas DESC'),
+      formasPago: agrupar('v.forma_pago', 'ventas DESC'),
+      dias: agrupar('substr(v.fecha, 1, 10)', 'grupo'),
+      horas: agrupar(`substr(v.fecha, 12, 2) || ':00'`, 'grupo'),
+      gastos: db
+        .prepare(
+          `SELECT categoria, SUM(monto) AS monto FROM gastos WHERE substr(fecha, 1, 10) BETWEEN ? AND ?
+           GROUP BY categoria ORDER BY monto DESC`
+        )
+        .all(desde, hasta) as { categoria: string; monto: number }[]
+    }
+  }
+
   return {
     config: { obtener: obtenerConfig, guardar: guardarConfig },
     insumos: { listar: listarInsumos, guardar: guardarInsumo },
+    inventario: { contar, merma, movimientos: listarMovimientos },
+    reportes: { periodo: reporte },
     compras: { registrar: registrarCompra, listar: listarCompras },
     productos: { listar: listarProductos, guardar: guardarProducto, archivar: archivarProducto, costeo },
     caja: { turnoAbierto, abrir: abrirCaja, cerrar: cerrarCaja },

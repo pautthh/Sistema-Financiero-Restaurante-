@@ -80,6 +80,35 @@ const MIGRACIONES: string[] = [
     descripcion TEXT,
     monto INTEGER NOT NULL CHECK (monto > 0)
   );
+  `,
+  // Versión 2: inventario y nombre del restaurante.
+  `
+  ALTER TABLE insumos ADD COLUMN stock_minimo REAL;
+
+  -- Cada entrada o salida de un insumo, en su unidad de uso (gramos o unidades).
+  -- La existencia de un insumo es la suma de sus movimientos.
+  CREATE TABLE movimientos (
+    id INTEGER PRIMARY KEY,
+    fecha TEXT NOT NULL,
+    insumo_id INTEGER NOT NULL REFERENCES insumos(id),
+    tipo TEXT NOT NULL CHECK (tipo IN ('compra', 'venta', 'anulacion', 'conteo', 'merma')),
+    cantidad REAL NOT NULL,
+    nota TEXT,
+    compra_id INTEGER REFERENCES compras(id),
+    venta_id INTEGER REFERENCES ventas(id)
+  );
+  CREATE INDEX movimientos_insumo ON movimientos(insumo_id);
+
+  UPDATE config SET valor = 'Solo Pinchos de Casa' WHERE clave = 'nombre_restaurante' AND valor = '';
+  `,
+  // Versión 3: foto de cada producto. 'predeterminada:<clave>' usa una de las fotos que trae el programa.
+  `
+  ALTER TABLE productos ADD COLUMN imagen TEXT;
+  UPDATE productos SET imagen = 'predeterminada:res' WHERE nombre = 'Pincho de res';
+  UPDATE productos SET imagen = 'predeterminada:pechuga' WHERE nombre = 'Pincho de pechuga';
+  UPDATE productos SET imagen = 'predeterminada:chunchulla' WHERE nombre = 'Pincho de chunchulla';
+  UPDATE productos SET imagen = 'predeterminada:mixto' WHERE nombre IN ('Mixto de res y pechuga', 'Mixto de res, pechuga y chorizo');
+  UPDATE productos SET imagen = 'predeterminada:chorizo' WHERE nombre = 'Chorizo';
   `
 ]
 

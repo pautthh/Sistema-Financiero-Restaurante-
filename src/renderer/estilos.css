@@ -1,16 +1,17 @@
 /* Estilo C: pestañas amplias, tonos cálidos. */
 :root {
-  --fondo: #fffbf2;
+  /* Colores del logo de Solo Pinchos de Casa: vino tinto, rojo y naranja fuego. */
+  --fondo: #fff8f3;
   --superficie: #ffffff;
-  --barra: #1f1a14;
-  --barra-texto: #e9e1d4;
-  --activo: #fcd34d;
-  --texto: #1f1a14;
-  --suave: #5e564b;
-  --acento: #b43c0a;
-  --positivo: #9a3208;
-  --borde: #ede4d3;
-  --cabecera: #fbf3e2;
+  --barra: #4a1212;
+  --barra-texto: #f6e7e1;
+  --activo: #f7941d;
+  --texto: #2a1210;
+  --suave: #6b4f4a;
+  --acento: #c8161d;
+  --positivo: #8f1a1a;
+  --borde: #f0dcd3;
+  --cabecera: #fcede6;
   --peligro: #b91c1c;
   --radio: 16px;
   font-family: 'Segoe UI', system-ui, sans-serif;
@@ -29,7 +30,7 @@ button, input, select { font: inherit; }
   font-size: 14px; font-weight: 500; cursor: pointer; min-height: 40px;
 }
 .pestanas button:hover { background: rgba(255, 255, 255, 0.08); }
-.pestanas button[aria-current='page'] { background: var(--activo); color: var(--barra); font-weight: 700; }
+.pestanas button[aria-current='page'] { background: var(--activo); color: #2a1210; font-weight: 700; }
 
 main { padding: 28px 32px; display: flex; flex-direction: column; gap: 20px; max-width: 1400px; }
 h1 { margin: 0; font-size: 28px; }
@@ -90,3 +91,18 @@ label.campo { display: flex; flex-direction: column; gap: 4px; font-size: 13px; 
 .segmento { display: inline-flex; border: 1px solid var(--borde); border-radius: 999px; padding: 3px; background: #fff; }
 .segmento button { border: none; background: transparent; padding: 8px 16px; border-radius: 999px; cursor: pointer; font-weight: 600; min-height: 36px; }
 .segmento button[aria-pressed='true'] { background: var(--activo); }
+
+.marca { display: flex; align-items: center; gap: 12px; }
+.logo { height: 44px; width: auto; max-width: 160px; object-fit: contain; border-radius: 8px; background: #fff; padding: 2px; }
+.barra { height: 10px; background: var(--cabecera); border-radius: 999px; overflow: hidden; }
+.barra div { height: 100%; background: var(--acento); border-radius: 999px; }
+.dos-mitades { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; }
+.alerta { border-color: var(--activo); background: #fffbeb; }
+.etiqueta-bajo { display: inline-block; background: var(--activo); color: var(--barra); font-weight: 700; font-size: 12px; padding: 2px 10px; border-radius: 999px; }
+.vista-logo { height: 72px; width: auto; max-width: 240px; object-fit: contain; border: 1px solid var(--borde); border-radius: 12px; padding: 6px; background: #fff; }
+
+.miniatura { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; flex-shrink: 0; }
+.miniatura.vacia, .foto-pos.vacia, .foto-editor.vacia { background: var(--cabecera); }
+.foto-pos { width: 100%; height: 120px; object-fit: cover; border-radius: 10px; margin-bottom: 6px; }
+.foto-editor { width: 96px; height: 96px; object-fit: cover; border-radius: 12px; display: flex; align-items: center; justify-content: center; color: var(--suave); font-size: 13px; }
+.logo-entrada { width: 160px; height: 160px; object-fit: contain; align-self: center; }

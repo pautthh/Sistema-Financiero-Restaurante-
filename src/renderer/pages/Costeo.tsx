@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api, leerDecimal, leerNumero, mensajeError, pct, pesos } from '../api'
 import type { Config, CosteoProducto, Insumo, ProductoConReceta } from '../../shared/tipos'
+import { srcImagen } from '../imagenes'
 
 /** Producto al que le falta todo el costo: no se puede saber cuánto deja. */
 const sinCosto = (c: CosteoProducto) => c.costo === 0 && c.faltantes.length > 0
 const PorDefinir = () => <span className="pendiente">Por definir</span>
 
-type Borrador = { id?: number; nombre: string; precio: string; receta: { insumoId: number; cantidad: string }[] }
+type Borrador = { id?: number; nombre: string; precio: string; imagen: string | null; receta: { insumoId: number; cantidad: string }[] }
 
 export default function Costeo() {
   const [costeo, setCosteo] = useState<CosteoProducto[]>([])
@@ -39,8 +40,8 @@ export default function Costeo() {
     const p = productos.find((x) => x.id === id)
     setEditando(
       p
-        ? { id: p.id, nombre: p.nombre, precio: p.precioLocal?.toString() ?? '', receta: p.receta.map((l) => ({ insumoId: l.insumoId, cantidad: String(Math.round(l.cantidad * 1000) / 1000) })) }
-        : { nombre: '', precio: '', receta: [] }
+        ? { id: p.id, nombre: p.nombre, precio: p.precioLocal?.toString() ?? '', imagen: p.imagen, receta: p.receta.map((l) => ({ insumoId: l.insumoId, cantidad: String(Math.round(l.cantidad * 1000) / 1000) })) }
+        : { nombre: '', precio: '', imagen: null, receta: [] }
     )
   }
 
@@ -51,6 +52,7 @@ export default function Costeo() {
         id: editando.id,
         nombre: editando.nombre,
         precioLocal: leerNumero(editando.precio),
+        imagen: editando.imagen,
         receta: editando.receta
           .map((l) => ({ insumoId: l.insumoId, cantidad: leerDecimal(l.cantidad) ?? 0 }))
           .filter((l) => l.cantidad > 0)
@@ -67,6 +69,21 @@ export default function Costeo() {
     await api.productos.archivar(editando.id)
     setEditando(null)
     cargar()
+  }
+
+  const miniatura = (id: number) => {
+    const src = srcImagen(productos.find((p) => p.id === id)?.imagen)
+    return src ? <img src={src} alt="" className="miniatura" /> : <div className="miniatura vacia" aria-hidden="true" />
+  }
+
+  async function elegirImagen() {
+    if (!editando) return
+    try {
+      const img = await api.productos.elegirImagen()
+      if (img) setEditando({ ...editando, imagen: img })
+    } catch (e) {
+      setError(mensajeError(e))
+    }
   }
 
   const unidad = (id: number) => (insumos.find((i) => i.id === id)?.unidad === 'g' ? 'gramos' : 'unidades')
@@ -105,8 +122,13 @@ export default function Costeo() {
             {costeo.map((c) => (
               <tr key={c.productoId}>
                 <th scope="row">
-                  <div>{c.nombre}</div>
-                  {c.faltantes.length > 0 && <div className="aviso">Falta el costo de: {c.faltantes.join(', ')}</div>}
+                  <div className="fila" style={{ flexWrap: 'nowrap' }}>
+                    {miniatura(c.productoId)}
+                    <div>
+                      <div>{c.nombre}</div>
+                      {c.faltantes.length > 0 && <div className="aviso">Falta el costo de: {c.faltantes.join(', ')}</div>}
+                    </div>
+                  </div>
                 </th>
                 <td className="num">{sinCosto(c) ? <PorDefinir /> : pesos(c.costo)}</td>
                 <td className="num">{c.precioLocal == null ? <span className="pendiente">Por definir</span> : pesos(c.precioLocal)}</td>
@@ -131,6 +153,13 @@ export default function Costeo() {
             <div className="form">
               <label className="campo">Nombre<input value={editando.nombre} onChange={(e) => setEditando({ ...editando, nombre: e.target.value })} /></label>
               <label className="campo">Precio en el local<input inputMode="numeric" value={editando.precio} onChange={(e) => setEditando({ ...editando, precio: e.target.value })} placeholder="8000" /></label>
+            </div>
+            <div className="fila">
+              {srcImagen(editando.imagen)
+                ? <img src={srcImagen(editando.imagen)!} alt="Foto del producto" className="foto-editor" />
+                : <div className="foto-editor vacia">Sin foto</div>}
+              <button className="btn peque" onClick={elegirImagen}>{editando.imagen ? 'Cambiar foto' : 'Elegir foto'}</button>
+              {editando.imagen && <button className="btn peque" onClick={() => setEditando({ ...editando, imagen: null })}>Quitar foto</button>}
             </div>
             <h2>Receta</h2>
             {editando.receta.map((l, idx) => (

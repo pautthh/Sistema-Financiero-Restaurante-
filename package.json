@@ -1,6 +1,6 @@
 {
   "name": "sistema-financiero-restaurante",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Sistema financiero local para un restaurante de parrilla: costeo de productos, ventas y caja, gastos.",
   "private": true,
   "main": "out/main/index.js",
@@ -32,19 +32,25 @@
   },
   "build": {
     "appId": "co.restaurante.sistemafinanciero",
-    "productName": "Sistema Financiero Restaurante",
+    "productName": "Solo Pinchos de Casa",
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "files": [
-      "out/**/*"
+      "out/**/*",
+      "build/icon.png"
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Solo Pinchos de Casa"
     },
     "npmRebuild": false
   }

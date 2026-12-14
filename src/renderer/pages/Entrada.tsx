@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api'
+import { LOGO_PREDETERMINADO } from '../imagenes'
 
 export default function Entrada({ existeBase, alEntrar }: { existeBase: boolean; alEntrar: () => void }) {
   const [clave, setClave] = useState('')
@@ -21,6 +22,7 @@ export default function Entrada({ existeBase, alEntrar }: { existeBase: boolean;
   return (
     <div className="entrada">
       <form className="panel" onSubmit={enviar}>
+        <img src={LOGO_PREDETERMINADO} alt="Solo Pinchos de Casa" className="logo-entrada" />
         <h1>{existeBase ? 'Entrar' : 'Crear contraseña'}</h1>
         {!existeBase && (
           <p className="sub">

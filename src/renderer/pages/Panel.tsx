@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, hoyISO, pesos } from '../api'
-import type { CosteoProducto, ResumenPeriodo } from '../../shared/tipos'
+import type { CosteoProducto, InsumoInventario, ResumenPeriodo } from '../../shared/tipos'
+import { cantidadVisible } from './Inventario'
 
 function Bloque({ titulo, r }: { titulo: string; r: ResumenPeriodo | null }) {
   return (
@@ -20,12 +21,14 @@ export default function Panel() {
   const [dia, setDia] = useState<ResumenPeriodo | null>(null)
   const [mes, setMes] = useState<ResumenPeriodo | null>(null)
   const [incompletos, setIncompletos] = useState<CosteoProducto[]>([])
+  const [bajos, setBajos] = useState<InsumoInventario[]>([])
 
   useEffect(() => {
     const h = hoyISO()
     api.resumen.periodo(h, h).then(setDia)
     api.resumen.periodo(`${h.slice(0, 7)}-01`, h).then(setMes)
     api.productos.costeo().then((c) => setIncompletos(c.filter((x) => x.faltantes.length > 0)))
+    api.insumos.listar().then((i) => setBajos(i.filter((x) => x.bajo)))
   }, [])
 
   return (
@@ -36,6 +39,12 @@ export default function Panel() {
       </div>
       <Bloque titulo="Hoy" r={dia} />
       <Bloque titulo="Este mes" r={mes} />
+      {bajos.length > 0 && (
+        <div className="panel alerta" role="status">
+          <h2>Insumos por agotarse</h2>
+          <p className="sub">{bajos.map((i) => `${i.nombre} (${cantidadVisible(i, i.existencia)})`).join(', ')}</p>
+        </div>
+      )}
       {incompletos.length > 0 && (
         <div className="panel">
           <h2>Pendientes</h2>

@@ -12,22 +12,23 @@ const INSUMOS = [
   { nombre: 'Palo', unidad: 'unidad', presentacion: 'paquete', precio: 6000, cantidad: null }
 ] as const
 
-const PRODUCTOS: { nombre: string; precio: number; receta: [string, number][] }[] = [
-  { nombre: 'Pincho de res', precio: 8000, receta: [['Carne de res', 105], ['Palo', 1]] },
-  { nombre: 'Pincho de pechuga', precio: 8000, receta: [['Pechuga', 115], ['Palo', 1]] },
-  { nombre: 'Pincho de cerdo', precio: 8000, receta: [['Cerdo', 115], ['Palo', 1]] },
-  { nombre: 'Pincho de chunchulla', precio: 8000, receta: [['Chunchulla', 115], ['Palo', 1]] },
-  { nombre: 'Mixto de res y pechuga', precio: 8000, receta: [['Carne de res', 55], ['Pechuga', 60], ['Palo', 1]] },
+const PRODUCTOS: { nombre: string; precio: number; imagen: string | null; receta: [string, number][] }[] = [
+  { nombre: 'Pincho de res', precio: 8000, imagen: 'predeterminada:res', receta: [['Carne de res', 105], ['Palo', 1]] },
+  { nombre: 'Pincho de pechuga', precio: 8000, imagen: 'predeterminada:pechuga', receta: [['Pechuga', 115], ['Palo', 1]] },
+  { nombre: 'Pincho de cerdo', precio: 8000, imagen: null, receta: [['Cerdo', 115], ['Palo', 1]] },
+  { nombre: 'Pincho de chunchulla', precio: 8000, imagen: 'predeterminada:chunchulla', receta: [['Chunchulla', 115], ['Palo', 1]] },
+  { nombre: 'Mixto de res y pechuga', precio: 8000, imagen: 'predeterminada:mixto', receta: [['Carne de res', 55], ['Pechuga', 60], ['Palo', 1]] },
   {
     nombre: 'Mixto de res, pechuga y chorizo',
     precio: 10000,
+    imagen: 'predeterminada:mixto',
     receta: [['Carne de res', 40], ['Pechuga', 40], ['Chorizo', 1 / 3], ['Palo', 1]]
   },
-  { nombre: 'Chorizo', precio: 8000, receta: [['Chorizo', 1], ['Palo', 1]] }
+  { nombre: 'Chorizo', precio: 8000, imagen: 'predeterminada:chorizo', receta: [['Chorizo', 1], ['Palo', 1]] }
 ]
 
 const CONFIG: Record<string, string> = {
-  nombre_restaurante: '',
+  nombre_restaurante: 'Solo Pinchos de Casa',
   rappi_recargo_pct: '30',
   rappi_comision_pct: '30'
 }
@@ -49,10 +50,10 @@ export function cargarDatosIniciales(db: DB) {
       ids.set(i.nombre, Number(r.lastInsertRowid))
     }
 
-    const insProducto = db.prepare('INSERT INTO productos (nombre, precio_local) VALUES (?, ?)')
+    const insProducto = db.prepare('INSERT INTO productos (nombre, precio_local, imagen) VALUES (?, ?, ?)')
     const insReceta = db.prepare('INSERT INTO recetas (producto_id, insumo_id, cantidad) VALUES (?, ?, ?)')
     for (const p of PRODUCTOS) {
-      const pid = Number(insProducto.run(p.nombre, p.precio).lastInsertRowid)
+      const pid = Number(insProducto.run(p.nombre, p.precio, p.imagen).lastInsertRowid)
       for (const [insumo, cantidad] of p.receta) insReceta.run(pid, ids.get(insumo), cantidad)
     }
   })()

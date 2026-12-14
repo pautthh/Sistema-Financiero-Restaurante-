@@ -1,6 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage } from 'electron'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
+import { reporteACsv } from './domain/reporteCsv'
 import { abrirBase, type DB } from './db/schema'
 import { cargarDatosIniciales } from './db/datosIniciales'
 import { crearRepositorio, type Repositorio } from './db/repositorio'
@@ -8,7 +9,8 @@ import { crearRepositorio, type Repositorio } from './db/repositorio'
 const rutaBase = () => join(app.getPath('userData'), 'datos.db')
 const carpetaRespaldosAuto = () => join(app.getPath('documents'), 'Respaldos Sistema Financiero')
 
-if (process.env.SFR_CARPETA_DATOS) app.setPath('userData', process.env.SFR_CARPETA_DATOS)
+// Carpeta fija de los datos, para que el programa instalado y "npm run dev" usen la misma base.
+app.setPath('userData', process.env.SFR_CARPETA_DATOS || join(app.getPath('appData'), 'sistema-financiero-restaurante'))
 
 let db: DB | null = null
 let repo: Repositorio | null = null
@@ -75,8 +77,51 @@ function registrarIpc() {
     }
   })
 
+  ipcMain.handle('config:elegirLogo', async () => {
+    const r = await dialog.showOpenDialog({
+      title: 'Elige el logo',
+      properties: ['openFile'],
+      filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'svg'] }]
+    })
+    if (r.canceled || !r.filePaths[0]) return null
+    const ruta = r.filePaths[0]
+    if (statSync(ruta).size > 2 * 1024 * 1024) throw new Error('La imagen pesa más de 2 MB')
+    const tipo = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp', '.svg': 'svg+xml' }[extname(ruta).toLowerCase()]
+    if (!tipo) throw new Error('Formato de imagen no admitido')
+    const logo = `data:image/${tipo};base64,${readFileSync(ruta).toString('base64')}`
+    return conRepo((repo) => repo.config.guardar({ logo }))
+  })
+  // Foto de un producto: se reduce a 480 px de ancho y se guarda como JPG dentro de la base.
+  ipcMain.handle('productos:elegirImagen', async () => {
+    const r = await dialog.showOpenDialog({
+      title: 'Elige la foto del producto',
+      properties: ['openFile'],
+      filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+    })
+    if (r.canceled || !r.filePaths[0]) return null
+    let img = nativeImage.createFromPath(r.filePaths[0])
+    if (img.isEmpty()) throw new Error('No se pudo leer la imagen')
+    if (img.getSize().width > 480) img = img.resize({ width: 480, quality: 'good' })
+    return `data:image/jpeg;base64,${img.toJPEG(82).toString('base64')}`
+  })
+  ipcMain.handle('reportes:exportar', async (_e, desde: string, hasta: string) => {
+    const r = await dialog.showSaveDialog({
+      title: 'Guardar reporte para Excel',
+      defaultPath: join(app.getPath('documents'), `reporte-${desde}-a-${hasta}.csv`),
+      filters: [{ name: 'Excel (CSV)', extensions: ['csv'] }]
+    })
+    if (r.canceled || !r.filePath) return { ok: false, error: 'Cancelado' }
+    try {
+      const csv = conRepo((repo) => reporteACsv(repo.reportes.periodo(desde, hasta), repo.config.obtener().nombreRestaurante))
+      writeFileSync(r.filePath, csv, 'utf8')
+      return { ok: true, ruta: r.filePath }
+    } catch (e) {
+      return { ok: false, error: (e as Error).message }
+    }
+  })
+
   // Todas las demás funciones vienen del repositorio: canal "grupo:accion".
-  const grupos = ['config', 'insumos', 'compras', 'productos', 'caja', 'ventas', 'gastos', 'resumen'] as const
+  const grupos = ['config', 'insumos', 'inventario', 'compras', 'productos', 'caja', 'ventas', 'gastos', 'resumen', 'reportes'] as const
   for (const g of grupos) {
     const acciones = Object.keys(crearRepositorioVacio()[g])
     for (const a of acciones) {
@@ -98,7 +143,8 @@ function crearVentana() {
     height: 860,
     minWidth: 960,
     minHeight: 640,
-    title: 'Sistema Financiero',
+    icon: join(__dirname, '../../build/icon.png'),
+    title: 'Solo Pinchos de Casa',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api, leerDecimal, mensajeError } from '../api'
+import { LOGO_PREDETERMINADO } from '../imagenes'
 
 export default function Configuracion() {
   const [nombre, setNombre] = useState('')
   const [recargo, setRecargo] = useState('')
   const [comision, setComision] = useState('')
+  const [logo, setLogo] = useState('')
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
 
   useEffect(() => {
@@ -12,6 +14,7 @@ export default function Configuracion() {
       setNombre(c.nombreRestaurante)
       setRecargo(String(c.recargoPct))
       setComision(String(c.comisionPct))
+      setLogo(c.logo)
     })
   }, [])
 
@@ -23,6 +26,23 @@ export default function Configuracion() {
     } catch (err) {
       setMensaje({ tipo: 'error', texto: mensajeError(err) })
     }
+  }
+
+  async function elegirLogo() {
+    try {
+      const c = await api.config.elegirLogo()
+      if (c) {
+        setLogo(c.logo)
+        setMensaje({ tipo: 'ok', texto: 'Logo guardado. Se verá arriba al cambiar de pestaña.' })
+      }
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: mensajeError(err) })
+    }
+  }
+
+  async function quitarLogo() {
+    await api.config.guardar({ logo: '' })
+    setLogo('')
   }
 
   async function respaldar() {
@@ -44,6 +64,15 @@ export default function Configuracion() {
         </div>
         <p className="chico">Con una comisión de 30%, el recargo tendría que ser de 43% para recibir lo mismo que en el local.</p>
       </form>
+      <div className="panel">
+        <h2>Logo</h2>
+        <div className="fila">
+          <img src={logo || LOGO_PREDETERMINADO} alt="Logo actual" className="vista-logo" />
+          <button className="btn" onClick={elegirLogo}>Cambiar logo</button>
+          {logo && <button className="btn" onClick={quitarLogo}>Volver al logo original</button>}
+        </div>
+        <p className="chico">PNG, JPG, WEBP o SVG de hasta 2 MB.</p>
+      </div>
       <div className="panel">
         <h2>Respaldos</h2>
         <p className="sub">

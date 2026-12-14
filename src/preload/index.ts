@@ -2,14 +2,16 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const grupos: Record<string, string[]> = {
   sesion: ['estado', 'abrir', 'crear'],
-  config: ['obtener', 'guardar'],
+  config: ['obtener', 'guardar', 'elegirLogo'],
   insumos: ['listar', 'guardar'],
+  inventario: ['contar', 'merma', 'movimientos'],
   compras: ['registrar', 'listar'],
-  productos: ['listar', 'guardar', 'archivar', 'costeo'],
+  productos: ['listar', 'guardar', 'archivar', 'costeo', 'elegirImagen'],
   caja: ['turnoAbierto', 'abrir', 'cerrar'],
   ventas: ['registrar', 'delDia', 'anular'],
   gastos: ['registrar', 'listar', 'eliminar'],
   resumen: ['periodo'],
+  reportes: ['periodo', 'exportar'],
   respaldo: ['crear']
 }
 

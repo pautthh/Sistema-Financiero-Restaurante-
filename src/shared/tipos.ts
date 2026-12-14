@@ -5,6 +5,8 @@ export type { CosteoProducto, Insumo }
 
 export interface Config {
   nombreRestaurante: string
+  /** Logo como data URL (imagen), o cadena vacía. */
+  logo: string
   recargoPct: number
   comisionPct: number
 }
@@ -13,6 +15,8 @@ export interface ProductoConReceta {
   id: number
   nombre: string
   precioLocal: number | null
+  /** Data URL de una foto, 'predeterminada:<clave>' para una de las fotos incluidas, o null. */
+  imagen: string | null
   receta: { insumoId: number; cantidad: number }[]
 }
 
@@ -84,6 +88,56 @@ export interface ResumenPeriodo {
   numeroVentas: number
 }
 
+export interface InsumoInventario extends Insumo {
+  stockMinimo: number | null
+  /** En la unidad de uso: gramos o unidades. */
+  existencia: number
+  bajo: boolean
+}
+
+export type TipoMovimiento = 'compra' | 'venta' | 'anulacion' | 'conteo' | 'merma'
+
+export interface Movimiento {
+  id: number
+  fecha: string
+  insumoId: number
+  insumo: string
+  tipo: TipoMovimiento
+  cantidad: number
+  nota: string | null
+}
+
+export interface FilaProductoReporte {
+  productoId: number
+  nombre: string
+  unidades: number
+  ventas: number
+  comisiones: number
+  costo: number
+  ganancia: number
+}
+
+export interface FilaGrupoReporte {
+  grupo: string
+  numeroVentas: number
+  ventas: number
+  comisiones: number
+  costo: number
+  ganancia: number
+}
+
+export interface Reporte {
+  desde: string
+  hasta: string
+  resumen: ResumenPeriodo
+  productos: FilaProductoReporte[]
+  canales: FilaGrupoReporte[]
+  formasPago: FilaGrupoReporte[]
+  dias: FilaGrupoReporte[]
+  horas: FilaGrupoReporte[]
+  gastos: { categoria: string; monto: number }[]
+}
+
 /** Lo que la ventana puede pedirle al proceso principal. */
 export interface Api {
   sesion: {
@@ -94,10 +148,16 @@ export interface Api {
   config: {
     obtener(): Promise<Config>
     guardar(c: Partial<Config>): Promise<Config>
+    elegirLogo(): Promise<Config | null>
   }
   insumos: {
-    listar(): Promise<Insumo[]>
-    guardar(i: Omit<Insumo, 'id'> & { id?: number }): Promise<Insumo>
+    listar(): Promise<InsumoInventario[]>
+    guardar(i: Omit<Insumo, 'id'> & { id?: number; stockMinimo?: number | null }): Promise<InsumoInventario>
+  }
+  inventario: {
+    contar(insumoId: number, existenciaContada: number, nota?: string): Promise<InsumoInventario>
+    merma(insumoId: number, cantidad: number, nota?: string): Promise<InsumoInventario>
+    movimientos(insumoId?: number, limite?: number): Promise<Movimiento[]>
   }
   compras: {
     registrar(c: { insumoId: number; cantidad: number; precioPorPresentacion: number; proveedor?: string }): Promise<Compra>
@@ -105,7 +165,8 @@ export interface Api {
   }
   productos: {
     listar(): Promise<ProductoConReceta[]>
-    guardar(p: Omit<ProductoConReceta, 'id'> & { id?: number }): Promise<ProductoConReceta>
+    guardar(p: Omit<ProductoConReceta, 'id' | 'imagen'> & { id?: number; imagen?: string | null }): Promise<ProductoConReceta>
+    elegirImagen(): Promise<string | null>
     archivar(id: number): Promise<void>
     costeo(): Promise<CosteoProducto[]>
   }
@@ -126,6 +187,10 @@ export interface Api {
   }
   resumen: {
     periodo(desde: string, hasta: string): Promise<ResumenPeriodo>
+  }
+  reportes: {
+    periodo(desde: string, hasta: string): Promise<Reporte>
+    exportar(desde: string, hasta: string): Promise<{ ok: true; ruta: string } | { ok: false; error: string }>
   }
   respaldo: {
     crear(): Promise<{ ok: true; ruta: string } | { ok: false; error: string }>

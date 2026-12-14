@@ -19,10 +19,22 @@ Inventario, facturación electrónica (DIAN), nómina, reportes y el asistente d
 
 ## Cómo usarlo en Windows
 
+No hace falta instalar Visual Studio ni herramientas de C++: la base de datos ya trae su versión para Windows.
+
 1. Instala [Node.js](https://nodejs.org) (versión 22 o más reciente).
-2. Abre una terminal en esta carpeta y ejecuta `npm install`.
-3. Para abrir el programa mientras se desarrolla: `npm run dev`.
-4. Para crear el instalador: `npm run dist`. El instalador queda en la carpeta `dist`.
+2. Pon la carpeta del proyecto **fuera de OneDrive**, por ejemplo en `C:\Proyectos\Sistema-Financiero-Restaurante-`.
+   OneDrive bloquea archivos mientras sincroniza y la instalación falla con errores `EPERM`.
+3. Abre PowerShell en esa carpeta y ejecuta:
+
+   ```
+   npm.cmd install
+   npm.cmd run dev
+   ```
+
+   Se usa `npm.cmd` porque PowerShell bloquea `npm` por su política de scripts. Si prefieres escribir solo `npm`,
+   ejecuta una vez `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+4. La primera vez que se abre, el programa descarga Electron (unos minutos).
+5. Para crear el instalador: `npm.cmd run dist`. El instalador queda en la carpeta `dist`.
 
 La primera vez el programa pide crear una contraseña. Sin ella no se pueden abrir los datos ni los respaldos.
 

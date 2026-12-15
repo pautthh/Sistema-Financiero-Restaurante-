@@ -34,7 +34,8 @@ const CONFIG: Record<string, string> = {
 }
 
 export function cargarDatosIniciales(db: DB) {
-  const yaHay = db.prepare('SELECT count(*) AS n FROM insumos').get() as { n: number }
+  // Se mira productos y no insumos: la migración 4 ya crea los insumos de los acompañantes.
+  const yaHay = db.prepare('SELECT count(*) AS n FROM productos').get() as { n: number }
   if (yaHay.n > 0) return
 
   db.transaction(() => {

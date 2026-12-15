@@ -100,7 +100,7 @@ describe('base cifrada', () => {
     db.close()
     expect(() => abrirBase(ruta, 'otra')).toThrow('CLAVE_INCORRECTA')
     const otra = abrirBase(ruta, "clave's")
-    expect(crearRepositorio(otra).insumos.listar().length).toBe(6)
+    expect(crearRepositorio(otra).insumos.listar().length).toBe(9) // 6 iniciales + papa y arepas
     otra.close()
   })
 })

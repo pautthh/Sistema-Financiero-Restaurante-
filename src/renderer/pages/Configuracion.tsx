@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
 import { api, leerDecimal, mensajeError } from '../api'
 import { LOGO_PREDETERMINADO } from '../imagenes'
+import type { Acompanante, Insumo } from '../../shared/tipos'
 
 export default function Configuracion() {
   const [nombre, setNombre] = useState('')
   const [recargo, setRecargo] = useState('')
   const [comision, setComision] = useState('')
   const [logo, setLogo] = useState('')
+  const [acompanantes, setAcompanantes] = useState<Acompanante[]>([])
+  const [insumos, setInsumos] = useState<Insumo[]>([])
+  const [nuevoAcomp, setNuevoAcomp] = useState('')
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null)
 
   useEffect(() => {
@@ -16,6 +20,8 @@ export default function Configuracion() {
       setComision(String(c.comisionPct))
       setLogo(c.logo)
     })
+    api.acompanantes.listar().then(setAcompanantes)
+    api.insumos.listar().then(setInsumos)
   }, [])
 
   async function guardar(e: React.FormEvent) {
@@ -45,6 +51,22 @@ export default function Configuracion() {
     setLogo('')
   }
 
+  async function guardarAcomp(a: { id?: number; nombre: string; insumoId: number | null }) {
+    try {
+      setAcompanantes(await api.acompanantes.guardar(a))
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: mensajeError(err) })
+    }
+  }
+
+  async function agregarAcomp() {
+    if (!nuevoAcomp.trim()) return
+    // Si hay un insumo con el mismo nombre, se liga a él para descontarlo del inventario.
+    const ins = insumos.find((i) => i.nombre.toLowerCase() === nuevoAcomp.trim().toLowerCase())
+    await guardarAcomp({ nombre: nuevoAcomp, insumoId: ins?.id ?? null })
+    setNuevoAcomp('')
+  }
+
   async function respaldar() {
     const r = await api.respaldo.crear()
     if (r.ok) setMensaje({ tipo: 'ok', texto: `Respaldo guardado en ${r.ruta}` })
@@ -64,6 +86,31 @@ export default function Configuracion() {
         </div>
         <p className="chico">Con una comisión de 30%, el recargo tendría que ser de 43% para recibir lo mismo que en el local.</p>
       </form>
+      <div className="panel">
+        <h2>Acompañantes</h2>
+        <p className="sub">
+          Se escogen al vender un pincho o un chorizo. Si están ligados a un insumo, cada venta lo descuenta del inventario
+          y suma su costo.
+        </p>
+        {acompanantes.map((a) => (
+          <div className="form" key={a.id}>
+            <label className="campo">Nombre
+              <input defaultValue={a.nombre} onBlur={(e) => e.target.value.trim() !== a.nombre && guardarAcomp({ ...a, nombre: e.target.value })} />
+            </label>
+            <label className="campo">Insumo que descuenta
+              <select value={a.insumoId ?? ''} onChange={(e) => guardarAcomp({ ...a, insumoId: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">Ninguno</option>
+                {insumos.map((i) => <option key={i.id} value={i.id}>{i.nombre}</option>)}
+              </select>
+            </label>
+            <button className="btn peque" onClick={() => api.acompanantes.archivar(a.id).then(setAcompanantes)}>Quitar</button>
+          </div>
+        ))}
+        <div className="form">
+          <label className="campo">Nuevo acompañante<input value={nuevoAcomp} onChange={(e) => setNuevoAcomp(e.target.value)} placeholder="Yuca" /></label>
+          <button className="btn" onClick={agregarAcomp}>Agregar</button>
+        </div>
+      </div>
       <div className="panel">
         <h2>Logo</h2>
         <div className="fila">

@@ -18,12 +18,15 @@ describe('inventario', () => {
     expect(nuevo().repo.config.obtener().nombreRestaurante).toBe('Solo Pinchos de Casa')
   })
 
-  it('las compras suman y las ventas descuentan según la receta', () => {
+  it('un producto que no es por unidades descuenta su receta al venderse', () => {
     const { repo, insumo, producto } = nuevo()
+    const id = producto('Pincho de res')
+    const p = repo.productos.listar().find((x) => x.id === id)!
+    repo.productos.guardar({ ...p, porUnidades: false })
     repo.compras.registrar({ insumoId: insumo('Carne de res').id, cantidad: 2, precioPorPresentacion: 28000 })
     expect(insumo('Carne de res').existencia).toBe(2000)
 
-    const v = repo.ventas.registrar({ canal: 'local', formaPago: 'Efectivo', items: [{ productoId: producto('Pincho de res'), cantidad: 3 }] })
+    const v = repo.ventas.registrar({ canal: 'local', formaPago: 'Efectivo', items: [{ productoId: id, cantidad: 3 }] })
     expect(insumo('Carne de res').existencia).toBe(2000 - 315)
     expect(insumo('Palo').existencia).toBe(-3)
 

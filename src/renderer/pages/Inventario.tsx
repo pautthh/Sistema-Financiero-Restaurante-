@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, leerDecimal, mensajeError } from '../api'
-import type { InsumoInventario, Movimiento } from '../../shared/tipos'
+import type { InsumoInventario, Movimiento, MovimientoProducto, ProductoInventario } from '../../shared/tipos'
+import { srcImagen } from '../imagenes'
 
 const numero = (n: number, dec = 2) => n.toLocaleString('es-CO', { maximumFractionDigits: dec })
 
@@ -13,8 +14,14 @@ const aUso = (i: { unidad: 'g' | 'unidad' }, v: number) => (i.unidad === 'g' ? v
 const deUso = (i: { unidad: 'g' | 'unidad' }, v: number) => (i.unidad === 'g' ? v / 1000 : v)
 
 const NOMBRE_TIPO: Record<Movimiento['tipo'], string> = {
-  compra: 'Compra', venta: 'Venta', anulacion: 'Venta anulada', conteo: 'Conteo', merma: 'Merma'
+  compra: 'Compra', venta: 'Venta', anulacion: 'Venta anulada', conteo: 'Conteo', merma: 'Merma', preparacion: 'Pinchos preparados'
 }
+
+const NOMBRE_TIPO_PINCHO: Record<MovimientoProducto['tipo'], string> = {
+  preparacion: 'Preparados', venta: 'Venta', anulacion: 'Venta anulada', conteo: 'Ajuste por conteo', merma: 'Merma'
+}
+
+type AccionPincho = { tipo: 'contar' | 'merma'; pincho: ProductoInventario; valor: string; nota: string }
 
 type Accion = { tipo: 'contar' | 'merma' | 'minimo'; insumo: InsumoInventario; valor: string; nota: string }
 
@@ -22,12 +29,19 @@ export default function Inventario() {
   const [insumos, setInsumos] = useState<InsumoInventario[]>([])
   const [movs, setMovs] = useState<Movimiento[]>([])
   const [accion, setAccion] = useState<Accion | null>(null)
+  const [pinchos, setPinchos] = useState<ProductoInventario[]>([])
+  const [movsPinchos, setMovsPinchos] = useState<MovimientoProducto[]>([])
+  const [accionPincho, setAccionPincho] = useState<AccionPincho | null>(null)
   const [error, setError] = useState('')
 
   async function cargar() {
-    const [i, m] = await Promise.all([api.insumos.listar(), api.inventario.movimientos(undefined, 40)])
+    const [i, m, p, mp] = await Promise.all([
+      api.insumos.listar(), api.inventario.movimientos(undefined, 40), api.inventario.pinchos(), api.inventario.movimientosPinchos(40)
+    ])
     setInsumos(i)
     setMovs(m)
+    setPinchos(p)
+    setMovsPinchos(mp)
   }
   useEffect(() => { cargar() }, [])
 
@@ -50,6 +64,21 @@ export default function Inventario() {
     }
   }
 
+  async function confirmarPincho() {
+    if (!accionPincho) return
+    setError('')
+    const v = leerDecimal(accionPincho.valor)
+    if (v == null) return setError('Escribe una cantidad')
+    try {
+      if (accionPincho.tipo === 'contar') await api.inventario.contarPinchos([{ productoId: accionPincho.pincho.id, cantidad: v }], accionPincho.nota)
+      else await api.inventario.mermaPincho(accionPincho.pincho.id, v, accionPincho.nota)
+      setAccionPincho(null)
+      cargar()
+    } catch (e) {
+      setError(mensajeError(e))
+    }
+  }
+
   const bajos = insumos.filter((i) => i.bajo)
   const titulo = { contar: 'Conteo físico', merma: 'Registrar merma', minimo: 'Stock mínimo' }
 
@@ -63,6 +92,41 @@ export default function Inventario() {
         </p>
       </div>
 
+      <h2>Pinchos listos</h2>
+      <p className="sub">
+        Se cuentan por unidades. Al abrir caja se registra el conteo, y cada venta descuenta un pincho. Las compras de carne
+        siguen en kilos, abajo en Insumos.
+      </p>
+      {pinchos.length === 0 ? <p className="sub">Ningún producto se cuenta por unidades.</p> : (
+        <div className="tabla-caja">
+          <table className="t">
+            <thead>
+              <tr><th scope="col" style={{ width: '45%' }}>Producto</th><th scope="col" className="num">Quedan</th><th scope="col"><span hidden>Acciones</span></th></tr>
+            </thead>
+            <tbody>
+              {pinchos.map((p) => (
+                <tr key={p.id}>
+                  <th scope="row">
+                    <div className="fila" style={{ flexWrap: 'nowrap' }}>
+                      {srcImagen(p.imagen) ? <img src={srcImagen(p.imagen)!} alt="" className="miniatura" /> : <div className="miniatura vacia" aria-hidden="true" />}
+                      {p.nombre}
+                    </div>
+                  </th>
+                  <td className="num">{p.existencia < 0 ? <span className="aviso">{p.existencia} · cuenta los pinchos</span> : p.existencia}</td>
+                  <td className="num">
+                    <span className="fila" style={{ justifyContent: 'flex-end' }}>
+                      <button className="btn peque" onClick={() => setAccionPincho({ tipo: 'contar', pincho: p, valor: '', nota: '' })}>Contar</button>
+                      <button className="btn peque" onClick={() => setAccionPincho({ tipo: 'merma', pincho: p, valor: '', nota: '' })}>Merma</button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <h2>Insumos</h2>
       {bajos.length > 0 && (
         <div className="panel alerta" role="status">
           <h2>Por agotarse</h2>
@@ -111,7 +175,28 @@ export default function Inventario() {
         </table>
       </div>
 
-      <h2>Últimos movimientos</h2>
+      {movsPinchos.length > 0 && (
+        <>
+          <h2>Últimos movimientos de pinchos</h2>
+          <div className="tabla-caja">
+            <table className="t">
+              <thead>
+                <tr><th scope="col">Fecha</th><th scope="col">Producto</th><th scope="col">Movimiento</th><th scope="col" className="num">Cantidad</th><th scope="col" style={{ width: '30%' }}>Nota</th></tr>
+              </thead>
+              <tbody>
+                {movsPinchos.map((m) => (
+                  <tr key={m.id}>
+                    <td>{m.fecha.slice(0, 16)}</td><th scope="row">{m.producto}</th><td>{NOMBRE_TIPO_PINCHO[m.tipo]}</td>
+                    <td className="num">{m.cantidad > 0 ? '+' : ''}{m.cantidad}</td><td>{m.nota ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      <h2>Últimos movimientos de insumos</h2>
       {movs.length === 0 ? <p className="sub">Todavía no hay movimientos.</p> : (
         <div className="tabla-caja">
           <table className="t">
@@ -130,6 +215,28 @@ export default function Inventario() {
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {accionPincho && (
+        <div className="dialogo-fondo" role="dialog" aria-modal="true" aria-label={accionPincho.tipo === 'contar' ? 'Contar pinchos' : 'Merma de pinchos'}>
+          <div className="dialogo">
+            <h2>{accionPincho.tipo === 'contar' ? 'Contar' : 'Merma'}: {accionPincho.pincho.nombre}</h2>
+            <p className="sub">
+              {accionPincho.tipo === 'contar'
+                ? `El sistema calcula ${accionPincho.pincho.existencia}. Si cuentas más, la diferencia se registra como pinchos preparados y se descuenta la carne y los palos.`
+                : 'Pinchos que se quemaron, se cayeron o se dañaron.'}
+            </p>
+            <div className="form">
+              <label className="campo">Pinchos<input autoFocus inputMode="numeric" value={accionPincho.valor} onChange={(e) => setAccionPincho({ ...accionPincho, valor: e.target.value })} /></label>
+              <label className="campo">Nota (opcional)<input value={accionPincho.nota} onChange={(e) => setAccionPincho({ ...accionPincho, nota: e.target.value })} /></label>
+            </div>
+            {error && <div className="error" role="alert">{error}</div>}
+            <div className="fila" style={{ justifyContent: 'flex-end' }}>
+              <button className="btn" onClick={() => { setAccionPincho(null); setError('') }}>Cancelar</button>
+              <button className="btn primario" onClick={confirmarPincho}>Guardar</button>
+            </div>
+          </div>
         </div>
       )}
 

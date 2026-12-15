@@ -109,6 +109,60 @@ const MIGRACIONES: string[] = [
   UPDATE productos SET imagen = 'predeterminada:chunchulla' WHERE nombre = 'Pincho de chunchulla';
   UPDATE productos SET imagen = 'predeterminada:mixto' WHERE nombre IN ('Mixto de res y pechuga', 'Mixto de res, pechuga y chorizo');
   UPDATE productos SET imagen = 'predeterminada:chorizo' WHERE nombre = 'Chorizo';
+  `,
+  // Versión 4: acompañantes (papa, arepas) e inventario de pinchos listos por unidades.
+  `
+  -- Los movimientos de insumos admiten ahora la preparación de pinchos.
+  CREATE TABLE movimientos_nueva (
+    id INTEGER PRIMARY KEY,
+    fecha TEXT NOT NULL,
+    insumo_id INTEGER NOT NULL REFERENCES insumos(id),
+    tipo TEXT NOT NULL CHECK (tipo IN ('compra', 'venta', 'anulacion', 'conteo', 'merma', 'preparacion')),
+    cantidad REAL NOT NULL,
+    nota TEXT,
+    compra_id INTEGER REFERENCES compras(id),
+    venta_id INTEGER REFERENCES ventas(id)
+  );
+  INSERT INTO movimientos_nueva SELECT * FROM movimientos;
+  DROP TABLE movimientos;
+  ALTER TABLE movimientos_nueva RENAME TO movimientos;
+  CREATE INDEX movimientos_insumo ON movimientos(insumo_id);
+
+  -- Un producto "por unidades" se cuenta ya preparado (pinchos listos): la venta descuenta el pincho,
+  -- no la carne. Un producto que "lleva acompañante" pide escoger uno al venderlo.
+  ALTER TABLE productos ADD COLUMN por_unidades INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE productos ADD COLUMN lleva_acompanante INTEGER NOT NULL DEFAULT 1;
+
+  CREATE TABLE movimientos_producto (
+    id INTEGER PRIMARY KEY,
+    fecha TEXT NOT NULL,
+    producto_id INTEGER NOT NULL REFERENCES productos(id),
+    tipo TEXT NOT NULL CHECK (tipo IN ('conteo', 'preparacion', 'venta', 'anulacion', 'merma')),
+    cantidad REAL NOT NULL,
+    nota TEXT,
+    venta_id INTEGER REFERENCES ventas(id),
+    turno_id INTEGER REFERENCES caja_turnos(id)
+  );
+  CREATE INDEX movimientos_producto_producto ON movimientos_producto(producto_id);
+
+  CREATE TABLE acompanantes (
+    id INTEGER PRIMARY KEY,
+    nombre TEXT NOT NULL UNIQUE,
+    insumo_id INTEGER REFERENCES insumos(id),
+    orden INTEGER NOT NULL DEFAULT 0,
+    activo INTEGER NOT NULL DEFAULT 1
+  );
+
+  ALTER TABLE venta_items ADD COLUMN acompanante_id INTEGER REFERENCES acompanantes(id);
+
+  -- Insumos y acompañantes iniciales (precios por definir).
+  INSERT OR IGNORE INTO insumos (nombre, unidad, presentacion, cantidad_por_compra) VALUES
+    ('Papa salada', 'unidad', 'unidad', 1),
+    ('Arepa pequeña', 'unidad', 'unidad', 1),
+    ('Arepa grande', 'unidad', 'unidad', 1);
+  INSERT OR IGNORE INTO acompanantes (nombre, insumo_id, orden)
+    SELECT nombre, id, CASE nombre WHEN 'Papa salada' THEN 1 WHEN 'Arepa pequeña' THEN 2 ELSE 3 END
+    FROM insumos WHERE nombre IN ('Papa salada', 'Arepa pequeña', 'Arepa grande');
   `
 ]
 
@@ -142,9 +196,10 @@ function citar(texto: string) {
   return `'${texto.replace(/'/g, "''")}'`
 }
 
-export function migrar(db: DB) {
+/** Aplica las migraciones pendientes. `hasta` sirve en las pruebas para dejar una base en una versión vieja. */
+export function migrar(db: DB, hasta = MIGRACIONES.length) {
   const version = db.pragma('user_version', { simple: true }) as number
-  for (let i = version; i < MIGRACIONES.length; i++) {
+  for (let i = version; i < hasta; i++) {
     db.transaction(() => {
       db.exec(MIGRACIONES[i])
       db.pragma(`user_version = ${i + 1}`)

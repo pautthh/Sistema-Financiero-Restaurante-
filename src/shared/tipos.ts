@@ -17,6 +17,10 @@ export interface ProductoConReceta {
   precioLocal: number | null
   /** Data URL de una foto, 'predeterminada:<clave>' para una de las fotos incluidas, o null. */
   imagen: string | null
+  /** Se cuenta en el inventario por unidades ya preparadas (pinchos listos). */
+  porUnidades: boolean
+  /** Al venderlo se escoge un acompañante (papa salada, arepa…). */
+  llevaAcompanante: boolean
   receta: { insumoId: number; cantidad: number }[]
 }
 
@@ -95,7 +99,39 @@ export interface InsumoInventario extends Insumo {
   bajo: boolean
 }
 
-export type TipoMovimiento = 'compra' | 'venta' | 'anulacion' | 'conteo' | 'merma'
+export type TipoMovimiento = 'compra' | 'venta' | 'anulacion' | 'conteo' | 'merma' | 'preparacion'
+
+export interface Acompanante {
+  id: number
+  nombre: string
+  insumoId: number | null
+  orden: number
+}
+
+export interface ProductoInventario {
+  id: number
+  nombre: string
+  imagen: string | null
+  existencia: number
+}
+
+export type TipoMovimientoProducto = 'conteo' | 'preparacion' | 'venta' | 'anulacion' | 'merma'
+
+export interface MovimientoProducto {
+  id: number
+  fecha: string
+  productoId: number
+  producto: string
+  tipo: TipoMovimientoProducto
+  cantidad: number
+  nota: string | null
+}
+
+export interface ItemVenta {
+  productoId: number
+  cantidad: number
+  acompananteId?: number | null
+}
 
 export interface Movimiento {
   id: number
@@ -136,6 +172,7 @@ export interface Reporte {
   dias: FilaGrupoReporte[]
   horas: FilaGrupoReporte[]
   gastos: { categoria: string; monto: number }[]
+  acompanantes: { nombre: string; unidades: number }[]
 }
 
 /** Lo que la ventana puede pedirle al proceso principal. */
@@ -158,6 +195,15 @@ export interface Api {
     contar(insumoId: number, existenciaContada: number, nota?: string): Promise<InsumoInventario>
     merma(insumoId: number, cantidad: number, nota?: string): Promise<InsumoInventario>
     movimientos(insumoId?: number, limite?: number): Promise<Movimiento[]>
+    pinchos(): Promise<ProductoInventario[]>
+    contarPinchos(conteo: { productoId: number; cantidad: number }[], nota?: string): Promise<ProductoInventario[]>
+    mermaPincho(productoId: number, cantidad: number, nota?: string): Promise<ProductoInventario[]>
+    movimientosPinchos(limite?: number): Promise<MovimientoProducto[]>
+  }
+  acompanantes: {
+    listar(): Promise<Acompanante[]>
+    guardar(a: { id?: number; nombre: string; insumoId: number | null; orden?: number }): Promise<Acompanante[]>
+    archivar(id: number): Promise<Acompanante[]>
   }
   compras: {
     registrar(c: { insumoId: number; cantidad: number; precioPorPresentacion: number; proveedor?: string }): Promise<Compra>
@@ -165,18 +211,21 @@ export interface Api {
   }
   productos: {
     listar(): Promise<ProductoConReceta[]>
-    guardar(p: Omit<ProductoConReceta, 'id' | 'imagen'> & { id?: number; imagen?: string | null }): Promise<ProductoConReceta>
+    guardar(
+      p: Omit<ProductoConReceta, 'id' | 'imagen' | 'porUnidades' | 'llevaAcompanante'> &
+        { id?: number; imagen?: string | null; porUnidades?: boolean; llevaAcompanante?: boolean }
+    ): Promise<ProductoConReceta>
     elegirImagen(): Promise<string | null>
     archivar(id: number): Promise<void>
     costeo(): Promise<CosteoProducto[]>
   }
   caja: {
     turnoAbierto(): Promise<ResumenTurno | null>
-    abrir(efectivoInicial: number): Promise<ResumenTurno>
+    abrir(efectivoInicial: number, conteoPinchos?: { productoId: number; cantidad: number }[]): Promise<ResumenTurno>
     cerrar(efectivoContado: number): Promise<ResumenTurno>
   }
   ventas: {
-    registrar(v: { canal: Canal; formaPago: string; items: { productoId: number; cantidad: number }[] }): Promise<Venta>
+    registrar(v: { canal: Canal; formaPago: string; items: ItemVenta[] }): Promise<Venta>
     delDia(fecha?: string): Promise<Venta[]>
     anular(id: number): Promise<void>
   }

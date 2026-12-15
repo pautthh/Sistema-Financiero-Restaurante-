@@ -7,7 +7,15 @@ import { srcImagen } from '../imagenes'
 const sinCosto = (c: CosteoProducto) => c.costo === 0 && c.faltantes.length > 0
 const PorDefinir = () => <span className="pendiente">Por definir</span>
 
-type Borrador = { id?: number; nombre: string; precio: string; imagen: string | null; receta: { insumoId: number; cantidad: string }[] }
+type Borrador = {
+  id?: number
+  nombre: string
+  precio: string
+  imagen: string | null
+  porUnidades: boolean
+  llevaAcompanante: boolean
+  receta: { insumoId: number; cantidad: string }[]
+}
 
 export default function Costeo() {
   const [costeo, setCosteo] = useState<CosteoProducto[]>([])
@@ -40,8 +48,8 @@ export default function Costeo() {
     const p = productos.find((x) => x.id === id)
     setEditando(
       p
-        ? { id: p.id, nombre: p.nombre, precio: p.precioLocal?.toString() ?? '', imagen: p.imagen, receta: p.receta.map((l) => ({ insumoId: l.insumoId, cantidad: String(Math.round(l.cantidad * 1000) / 1000) })) }
-        : { nombre: '', precio: '', imagen: null, receta: [] }
+        ? { id: p.id, nombre: p.nombre, precio: p.precioLocal?.toString() ?? '', imagen: p.imagen, porUnidades: p.porUnidades, llevaAcompanante: p.llevaAcompanante, receta: p.receta.map((l) => ({ insumoId: l.insumoId, cantidad: String(Math.round(l.cantidad * 1000) / 1000) })) }
+        : { nombre: '', precio: '', imagen: null, porUnidades: true, llevaAcompanante: true, receta: [] }
     )
   }
 
@@ -53,6 +61,8 @@ export default function Costeo() {
         nombre: editando.nombre,
         precioLocal: leerNumero(editando.precio),
         imagen: editando.imagen,
+        porUnidades: editando.porUnidades,
+        llevaAcompanante: editando.llevaAcompanante,
         receta: editando.receta
           .map((l) => ({ insumoId: l.insumoId, cantidad: leerDecimal(l.cantidad) ?? 0 }))
           .filter((l) => l.cantidad > 0)
@@ -161,6 +171,14 @@ export default function Costeo() {
               <button className="btn peque" onClick={elegirImagen}>{editando.imagen ? 'Cambiar foto' : 'Elegir foto'}</button>
               {editando.imagen && <button className="btn peque" onClick={() => setEditando({ ...editando, imagen: null })}>Quitar foto</button>}
             </div>
+            <label className="check">
+              <input type="checkbox" checked={editando.llevaAcompanante} onChange={(e) => setEditando({ ...editando, llevaAcompanante: e.target.checked })} />
+              Al venderlo se escoge acompañante (papa salada, arepa…)
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={editando.porUnidades} onChange={(e) => setEditando({ ...editando, porUnidades: e.target.checked })} />
+              Se cuenta en el inventario por unidades ya preparadas
+            </label>
             <h2>Receta</h2>
             {editando.receta.map((l, idx) => (
               <div className="form" key={idx}>

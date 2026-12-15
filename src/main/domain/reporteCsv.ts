@@ -43,7 +43,10 @@ export function reporteACsv(r: Reporte, nombreRestaurante: string): string {
     ...grupo('Por hora', r.horas),
     '',
     'Gastos por categoría',
-    ...r.gastos.map((g) => linea(g.categoria, g.monto))
+    ...r.gastos.map((g) => linea(g.categoria, g.monto)),
+    '',
+    'Acompañantes',
+    ...r.acompanantes.map((a) => linea(a.nombre, a.unidades))
   ]
   return '﻿' + lineas.join('\r\n') + '\r\n'
 }

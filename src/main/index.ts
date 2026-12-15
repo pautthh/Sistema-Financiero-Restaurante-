@@ -121,7 +121,7 @@ function registrarIpc() {
   })
 
   // Todas las demás funciones vienen del repositorio: canal "grupo:accion".
-  const grupos = ['config', 'insumos', 'inventario', 'compras', 'productos', 'caja', 'ventas', 'gastos', 'resumen', 'reportes'] as const
+  const grupos = ['config', 'insumos', 'inventario', 'acompanantes', 'compras', 'productos', 'caja', 'ventas', 'gastos', 'resumen', 'reportes'] as const
   for (const g of grupos) {
     const acciones = Object.keys(crearRepositorioVacio()[g])
     for (const a of acciones) {

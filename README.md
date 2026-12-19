@@ -3,7 +3,17 @@
 Programa de escritorio para Windows que lleva las cuentas de un restaurante de parrilla. Los datos se guardan
 cifrados en la computadora, protegidos con una contraseña, y se respaldan solos cada vez que se cierra el programa.
 
-## Qué trae esta versión (0.2)
+## Novedades de la 0.3
+
+- **Acompañante al vender**: al tocar un pincho o un chorizo se escoge papa salada, arepa pequeña, arepa grande o sin
+  acompañante. Se descuenta del inventario, suma su costo y sale en Reportes. Los acompañantes se editan en
+  Configuración, y en cada producto se puede desactivar la pregunta.
+- **Pinchos por unidades**: en Inventario, la sección *Pinchos listos* cuenta pinchos, no kilos. Las compras de carne
+  siguen en kilos.
+- **Conteo al abrir caja**: antes de abrir se cuentan los pinchos. Si hay más de lo que calcula el sistema, la diferencia
+  se toma como pinchos preparados y se descuenta la carne y los palos según la receta. Cada venta descuenta un pincho.
+
+## Qué trae la versión 0.2
 
 - **Costeo de productos**: costo, ganancia y margen de cada producto, en el local y en Rappi, con foto de cada
   producto. Las recetas, los precios, las fotos y los porcentajes de Rappi se editan desde el programa.
@@ -39,7 +49,7 @@ No hace falta instalar Visual Studio ni herramientas de C++: la base de datos ya
    ejecuta una vez `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 4. La primera vez que se abre, el programa descarga Electron (unos minutos).
 5. Para instalarlo como programa de escritorio: `npm.cmd run dist`. Se crea el instalador
-   `dist\Solo Pinchos de Casa Setup 0.2.0.exe`. Al abrirlo se instala con un acceso directo en el escritorio y en el
+   `dist\Solo Pinchos de Casa Setup 0.3.0.exe`. Al abrirlo se instala con un acceso directo en el escritorio y en el
    menú Inicio, y desde ahí se abre como cualquier programa, sin usar la terminal.
 
 La primera vez el programa pide crear una contraseña. Sin ella no se pueden abrir los datos ni los respaldos.

@@ -1,6 +1,6 @@
 {
   "name": "sistema-financiero-restaurante",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Sistema financiero local para un restaurante de parrilla: costeo de productos, ventas y caja, gastos.",
   "private": true,
   "main": "out/main/index.js",

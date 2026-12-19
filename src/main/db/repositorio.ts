@@ -1,7 +1,7 @@
 import type { DB } from './schema'
-import { costearProducto, precioRappi, type Insumo } from '../domain/costeo'
+import { costearProducto, costoUnitario, precioRappi, type Insumo } from '../domain/costeo'
 import type {
-  Canal, Compra, Config, FilaGrupoReporte, FilaProductoReporte, Gasto, InsumoInventario, Movimiento, ProductoConReceta,
+  Acompanante, Canal, Compra, Config, FilaGrupoReporte, ItemVenta, MovimientoProducto, ProductoInventario, TipoMovimientoProducto, FilaProductoReporte, Gasto, InsumoInventario, Movimiento, ProductoConReceta,
   Reporte, ResumenPeriodo, ResumenTurno, TipoMovimiento, Turno, Venta
 } from '../../shared/tipos'
 
@@ -160,18 +160,26 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
   // ---------- Productos ----------
   function listarProductos(): ProductoConReceta[] {
     const productos = db
-      .prepare('SELECT id, nombre, precio_local AS precioLocal, imagen FROM productos WHERE activo = 1 ORDER BY nombre')
-      .all() as Omit<ProductoConReceta, 'receta'>[]
+      .prepare(
+        `SELECT id, nombre, precio_local AS precioLocal, imagen, por_unidades AS porUnidades, lleva_acompanante AS llevaAcompanante
+         FROM productos WHERE activo = 1 ORDER BY nombre`
+      )
+      .all() as (Omit<ProductoConReceta, 'receta' | 'porUnidades' | 'llevaAcompanante'> & { porUnidades: number; llevaAcompanante: number })[]
     const lineas = db
       .prepare('SELECT producto_id AS productoId, insumo_id AS insumoId, cantidad FROM recetas')
       .all() as { productoId: number; insumoId: number; cantidad: number }[]
     return productos.map((p) => ({
       ...p,
+      porUnidades: Boolean(p.porUnidades),
+      llevaAcompanante: Boolean(p.llevaAcompanante),
       receta: lineas.filter((l) => l.productoId === p.id).map(({ insumoId, cantidad }) => ({ insumoId, cantidad }))
     }))
   }
 
-  function guardarProducto(p: Omit<ProductoConReceta, 'id' | 'imagen'> & { id?: number; imagen?: string | null }): ProductoConReceta {
+  function guardarProducto(
+    p: Omit<ProductoConReceta, 'id' | 'imagen' | 'porUnidades' | 'llevaAcompanante'> &
+      { id?: number; imagen?: string | null; porUnidades?: boolean; llevaAcompanante?: boolean }
+  ): ProductoConReceta {
     const nombre = p.nombre.trim()
     if (!nombre) throw new Error('El producto necesita un nombre')
     if (p.imagen && !/^(data:image\/(png|jpeg|webp);base64,|predeterminada:[a-z]+$)/.test(p.imagen)) throw new Error('La foto no es válida')
@@ -182,6 +190,8 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
       else id = Number(db.prepare('INSERT INTO productos (nombre, precio_local) VALUES (?, ?)').run(nombre, precio).lastInsertRowid)
       // Sin imagen en la petición se conserva la que había.
       if (p.imagen !== undefined) db.prepare('UPDATE productos SET imagen = ? WHERE id = ?').run(p.imagen || null, id)
+      if (p.porUnidades !== undefined) db.prepare('UPDATE productos SET por_unidades = ? WHERE id = ?').run(p.porUnidades ? 1 : 0, id)
+      if (p.llevaAcompanante !== undefined) db.prepare('UPDATE productos SET lleva_acompanante = ? WHERE id = ?').run(p.llevaAcompanante ? 1 : 0, id)
       db.prepare('DELETE FROM recetas WHERE producto_id = ?').run(id)
       const ins = db.prepare('INSERT INTO recetas (producto_id, insumo_id, cantidad) VALUES (?, ?, ?)')
       for (const l of p.receta) if (Number(l.cantidad) > 0) ins.run(id, l.insumoId, Number(l.cantidad))
@@ -198,6 +208,99 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
     const cfg = obtenerConfig()
     const insumos = new Map(listarInsumos().map((i) => [i.id, i]))
     return listarProductos().map((p) => costearProducto(p, insumos, cfg))
+  }
+
+  // ---------- Pinchos listos (inventario por unidades) ----------
+  function movimientoProducto(
+    productoId: number,
+    tipo: TipoMovimientoProducto,
+    cantidad: number,
+    extra: { nota?: string | null; ventaId?: number; turnoId?: number } = {}
+  ) {
+    if (!cantidad) return
+    db.prepare(
+      'INSERT INTO movimientos_producto (fecha, producto_id, tipo, cantidad, nota, venta_id, turno_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(ahora(reloj()), productoId, tipo, cantidad, extra.nota?.trim() || null, extra.ventaId ?? null, extra.turnoId ?? null)
+  }
+
+  function pinchos(): ProductoInventario[] {
+    return db
+      .prepare(
+        `SELECT p.id, p.nombre, p.imagen,
+                COALESCE((SELECT SUM(m.cantidad) FROM movimientos_producto m WHERE m.producto_id = p.id), 0) AS existencia
+         FROM productos p WHERE p.activo = 1 AND p.por_unidades = 1 ORDER BY p.nombre`
+      )
+      .all() as ProductoInventario[]
+  }
+
+  /**
+   * Conteo de pinchos listos (por ejemplo, al abrir caja). Si hay más de los que el sistema esperaba, la diferencia
+   * se registra como pinchos preparados y se descuentan de los insumos según la receta (carne, palos).
+   * Si hay menos, la diferencia queda como ajuste de conteo.
+   */
+  function contarPinchos(conteo: { productoId: number; cantidad: number }[], nota?: string, turnoId?: number): ProductoInventario[] {
+    db.transaction(() => {
+      const actuales = new Map(pinchos().map((p) => [p.id, p.existencia]))
+      const recetas = new Map(listarProductos().map((p) => [p.id, p.receta]))
+      for (const c of conteo) {
+        const contado = Math.round(Number(c.cantidad))
+        if (!Number.isFinite(contado) || contado < 0) throw new Error('Hay una cantidad de pinchos no válida')
+        if (!actuales.has(c.productoId)) throw new Error('Ese producto no se cuenta por unidades')
+        const diferencia = contado - actuales.get(c.productoId)!
+        if (diferencia > 0) {
+          movimientoProducto(c.productoId, 'preparacion', diferencia, { nota, turnoId })
+          for (const l of recetas.get(c.productoId) ?? []) movimiento(l.insumoId, 'preparacion', -l.cantidad * diferencia, { nota })
+        } else if (diferencia < 0) {
+          movimientoProducto(c.productoId, 'conteo', diferencia, { nota, turnoId })
+        }
+      }
+    })()
+    return pinchos()
+  }
+
+  function mermaPincho(productoId: number, cantidad: number, nota?: string): ProductoInventario[] {
+    const c = Math.round(Number(cantidad))
+    if (!(c > 0)) throw new Error('La cantidad debe ser mayor que cero')
+    movimientoProducto(productoId, 'merma', -c, { nota })
+    return pinchos()
+  }
+
+  function movimientosPinchos(limite = 100): MovimientoProducto[] {
+    return db
+      .prepare(
+        `SELECT m.id, m.fecha, m.producto_id AS productoId, p.nombre AS producto, m.tipo, m.cantidad, m.nota
+         FROM movimientos_producto m JOIN productos p ON p.id = m.producto_id
+         ORDER BY m.fecha DESC, m.id DESC LIMIT ?`
+      )
+      .all(limite) as MovimientoProducto[]
+  }
+
+  // ---------- Acompañantes ----------
+  function listarAcompanantes(): Acompanante[] {
+    return db
+      .prepare('SELECT id, nombre, insumo_id AS insumoId, orden FROM acompanantes WHERE activo = 1 ORDER BY orden, nombre')
+      .all() as Acompanante[]
+  }
+
+  function guardarAcompanante(a: { id?: number; nombre: string; insumoId: number | null; orden?: number }): Acompanante[] {
+    const nombre = a.nombre.trim()
+    if (!nombre) throw new Error('El acompañante necesita un nombre')
+    if (a.id) {
+      db.prepare('UPDATE acompanantes SET nombre = ?, insumo_id = ?, orden = COALESCE(?, orden) WHERE id = ?').run(
+        nombre, a.insumoId ?? null, a.orden ?? null, a.id
+      )
+    } else {
+      db.prepare(
+        `INSERT INTO acompanantes (nombre, insumo_id, orden) VALUES (?, ?, COALESCE(?, (SELECT COALESCE(MAX(orden), 0) + 1 FROM acompanantes)))
+         ON CONFLICT(nombre) DO UPDATE SET activo = 1, insumo_id = excluded.insumo_id`
+      ).run(nombre, a.insumoId ?? null, a.orden ?? null)
+    }
+    return listarAcompanantes()
+  }
+
+  function archivarAcompanante(id: number): Acompanante[] {
+    db.prepare('UPDATE acompanantes SET activo = 0 WHERE id = ?').run(id)
+    return listarAcompanantes()
   }
 
   // ---------- Caja ----------
@@ -240,14 +343,19 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
     return id == null ? null : resumenTurno(id)
   }
 
-  function abrirCaja(efectivoInicial: number): ResumenTurno {
+  /** Abre la caja y, si se dan, registra los pinchos listos contados al abrir. */
+  function abrirCaja(efectivoInicial: number, conteoPinchos: { productoId: number; cantidad: number }[] = []): ResumenTurno {
     if (idTurnoAbierto() != null) throw new Error('Ya hay una caja abierta')
-    const id = Number(
-      db.prepare('INSERT INTO caja_turnos (abierta_en, efectivo_inicial) VALUES (?, ?)').run(
-        ahora(reloj()),
-        entero(efectivoInicial, 'Efectivo inicial')
-      ).lastInsertRowid
-    )
+    const id = db.transaction(() => {
+      const id = Number(
+        db.prepare('INSERT INTO caja_turnos (abierta_en, efectivo_inicial) VALUES (?, ?)').run(
+          ahora(reloj()),
+          entero(efectivoInicial, 'Efectivo inicial')
+        ).lastInsertRowid
+      )
+      if (conteoPinchos.length > 0) contarPinchos(conteoPinchos, 'Conteo al abrir caja', id)
+      return id
+    })()
     return resumenTurno(id)
   }
 
@@ -265,20 +373,25 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
   // ---------- Ventas ----------
   const SQL_VENTAS = `
     SELECT v.id, v.fecha, v.canal, v.forma_pago AS formaPago, v.total, v.comision, v.costo, v.anulada,
-           (SELECT group_concat(vi.cantidad || ' × ' || p.nombre, ', ')
-              FROM venta_items vi JOIN productos p ON p.id = vi.producto_id WHERE vi.venta_id = v.id) AS detalle
+           (SELECT group_concat(vi.cantidad || ' × ' || p.nombre || COALESCE(' (' || a.nombre || ')', ''), ', ')
+              FROM venta_items vi JOIN productos p ON p.id = vi.producto_id
+              LEFT JOIN acompanantes a ON a.id = vi.acompanante_id
+              WHERE vi.venta_id = v.id) AS detalle
     FROM ventas v`
 
   function aVenta(f: Record<string, unknown>): Venta {
     return { ...(f as unknown as Venta), anulada: Boolean(f.anulada), detalle: String(f.detalle ?? '') }
   }
 
-  function registrarVenta(v: { canal: Canal; formaPago: string; items: { productoId: number; cantidad: number }[] }): Venta {
+  function registrarVenta(v: { canal: Canal; formaPago: string; items: ItemVenta[] }): Venta {
     const items = v.items.filter((i) => Number(i.cantidad) > 0)
     if (items.length === 0) throw new Error('La venta no tiene productos')
     if (v.canal !== 'local' && v.canal !== 'rappi') throw new Error('Canal no válido')
     const cfg = obtenerConfig()
     const costos = new Map(costeo().map((c) => [c.productoId, c]))
+    const productos = new Map(listarProductos().map((p) => [p.id, p]))
+    const acompanantes = new Map(listarAcompanantes().map((a) => [a.id, a]))
+    const insumos = new Map(listarInsumos().map((i) => [i.id, i]))
 
     const id = db.transaction(() => {
       let total = 0
@@ -287,6 +400,10 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
       const filas = items.map((i) => {
         const c = costos.get(i.productoId)
         if (!c || c.precioLocal == null) throw new Error('Hay un producto sin precio')
+        const acomp = i.acompananteId ? acompanantes.get(i.acompananteId) : undefined
+        if (i.acompananteId && !acomp) throw new Error('Ese acompañante ya no existe')
+        const insumoAcomp = acomp?.insumoId ? insumos.get(acomp.insumoId) : undefined
+        const costoAcomp = insumoAcomp ? Math.round(costoUnitario(insumoAcomp) ?? 0) : 0
         const cantidad = Math.round(Number(i.cantidad))
         let precio = c.precioLocal
         if (v.canal === 'rappi') {
@@ -294,9 +411,10 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
           precio = r.precio
           comision += r.comision * cantidad
         }
+        const costoUnit = c.costo + costoAcomp
         total += precio * cantidad
-        costo += c.costo * cantidad
-        return { productoId: i.productoId, cantidad, precio, costo: c.costo }
+        costo += costoUnit * cantidad
+        return { productoId: i.productoId, cantidad, precio, costo: costoUnit, acomp }
       })
       const formaPago = v.canal === 'rappi' ? 'Rappi' : v.formaPago
       const vid = Number(
@@ -305,13 +423,15 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
         ).run(ahora(reloj()), idTurnoAbierto(), v.canal, formaPago, total, comision, costo).lastInsertRowid
       )
       const ins = db.prepare(
-        'INSERT INTO venta_items (venta_id, producto_id, cantidad, precio_unitario, costo_unitario) VALUES (?, ?, ?, ?, ?)'
+        'INSERT INTO venta_items (venta_id, producto_id, cantidad, precio_unitario, costo_unitario, acompanante_id) VALUES (?, ?, ?, ?, ?, ?)'
       )
-      for (const f of filas) ins.run(vid, f.productoId, f.cantidad, f.precio, f.costo)
-      // Descuenta del inventario lo que lleva cada producto según su receta.
-      const recetas = new Map(listarProductos().map((p) => [p.id, p.receta]))
       for (const f of filas) {
-        for (const l of recetas.get(f.productoId) ?? []) movimiento(l.insumoId, 'venta', -l.cantidad * f.cantidad, { ventaId: vid })
+        ins.run(vid, f.productoId, f.cantidad, f.precio, f.costo, f.acomp?.id ?? null)
+        // Inventario: un pincho por unidades descuenta el pincho listo; si no, descuenta su receta.
+        const prod = productos.get(f.productoId)!
+        if (prod.porUnidades) movimientoProducto(f.productoId, 'venta', -f.cantidad, { ventaId: vid })
+        else for (const l of prod.receta) movimiento(l.insumoId, 'venta', -l.cantidad * f.cantidad, { ventaId: vid })
+        if (f.acomp?.insumoId) movimiento(f.acomp.insumoId, 'venta', -f.cantidad, { ventaId: vid })
       }
       return vid
     })()
@@ -334,6 +454,10 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
         .prepare(`SELECT insumo_id AS insumoId, SUM(cantidad) AS cantidad FROM movimientos WHERE venta_id = ? AND tipo = 'venta' GROUP BY insumo_id`)
         .all(id) as { insumoId: number; cantidad: number }[]
       for (const m of movs) movimiento(m.insumoId, 'anulacion', -m.cantidad, { ventaId: id })
+      const movsP = db
+        .prepare(`SELECT producto_id AS productoId, SUM(cantidad) AS cantidad FROM movimientos_producto WHERE venta_id = ? AND tipo = 'venta' GROUP BY producto_id`)
+        .all(id) as { productoId: number; cantidad: number }[]
+      for (const m of movsP) movimientoProducto(m.productoId, 'anulacion', -m.cantidad, { ventaId: id })
     })()
   }
 
@@ -423,14 +547,25 @@ export function crearRepositorio(db: DB, reloj: () => Date = () => new Date()) {
           `SELECT categoria, SUM(monto) AS monto FROM gastos WHERE substr(fecha, 1, 10) BETWEEN ? AND ?
            GROUP BY categoria ORDER BY monto DESC`
         )
-        .all(desde, hasta) as { categoria: string; monto: number }[]
+        .all(desde, hasta) as { categoria: string; monto: number }[],
+      acompanantes: db
+        .prepare(
+          `SELECT COALESCE(a.nombre, 'Sin acompañante') AS acomp, SUM(vi.cantidad) AS unidades
+           FROM venta_items vi JOIN ventas v ON v.id = vi.venta_id JOIN productos pr ON pr.id = vi.producto_id
+           LEFT JOIN acompanantes a ON a.id = vi.acompanante_id
+           WHERE ${filtro} AND (vi.acompanante_id IS NOT NULL OR pr.lleva_acompanante = 1)
+           GROUP BY acomp ORDER BY unidades DESC, acomp`
+        )
+        .all(p)
+        .map((f) => ({ nombre: (f as { acomp: string }).acomp, unidades: (f as { unidades: number }).unidades }))
     }
   }
 
   return {
     config: { obtener: obtenerConfig, guardar: guardarConfig },
     insumos: { listar: listarInsumos, guardar: guardarInsumo },
-    inventario: { contar, merma, movimientos: listarMovimientos },
+    inventario: { contar, merma, movimientos: listarMovimientos, pinchos, contarPinchos: (c: { productoId: number; cantidad: number }[], nota?: string) => contarPinchos(c, nota), mermaPincho, movimientosPinchos },
+    acompanantes: { listar: listarAcompanantes, guardar: guardarAcompanante, archivar: archivarAcompanante },
     reportes: { periodo: reporte },
     compras: { registrar: registrarCompra, listar: listarCompras },
     productos: { listar: listarProductos, guardar: guardarProducto, archivar: archivarProducto, costeo },

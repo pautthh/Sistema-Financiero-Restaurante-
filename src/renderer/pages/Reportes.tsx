@@ -151,6 +151,17 @@ export default function Reportes() {
           </div>
         )}
       </div>
+      <div className="panel">
+        <h2>Acompañantes vendidos</h2>
+        {!r || r.acompanantes.length === 0 ? <p className="sub">Sin ventas en el periodo.</p> : (
+          <div className="tabla-caja">
+            <table className="t">
+              <thead><tr><th scope="col" style={{ width: '60%' }}>Acompañante</th><th scope="col" className="num">Unidades</th></tr></thead>
+              <tbody>{r.acompanantes.map((a) => <tr key={a.nombre}><th scope="row">{a.nombre}</th><td className="num">{a.unidades}</td></tr>)}</tbody>
+            </table>
+          </div>
+        )}
+      </div>
       <p className="chico">
         La ganancia bruta de cada grupo es ventas menos comisiones menos costo de insumos; la ganancia de arriba descuenta
         además los gastos.
